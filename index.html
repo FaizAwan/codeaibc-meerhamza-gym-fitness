@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GymSaaS · Gym & Fitness Club Management</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+  </script>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- LOGIN -->
+  <section id="view-login" class="min-h-screen flex items-center justify-center p-4 fade-slide">
+    <div class="w-full max-w-md card p-8 hover-lift relative">
+      <button id="btn-theme-login" class="absolute top-3 right-3 btn-icon" title="Toggle theme">◐</button>
+      <h1 class="text-3xl font-bold text-emerald-400">GymSaaS</h1>
+      <p class="text-sm text-slate-400 mb-6">Sign in to manage your fitness business</p>
+      <label class="block text-sm mb-1">Username</label>
+      <input id="login-username" class="field mb-3" placeholder="admin or iron" />
+      <label class="block text-sm mb-1">Password</label>
+      <input id="login-password" type="password" class="field mb-4" placeholder="••••••" />
+      <button id="btn-signin" class="btn btn-primary w-full">Sign In</button>
+      <div class="my-5 border-t border-slate-700"></div>
+      <p class="text-xs text-slate-500 mb-2">Quick demo access</p>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="demo-super" class="btn btn-outline-violet">Demo Super Admin</button>
+        <button id="demo-gym" class="btn btn-outline-blue">Demo Gym Owner</button>
+      </div>
+      <p class="text-xs text-slate-500 mt-4">Demo credentials: admin / admin123 · iron / gym123 · titan / gym123 · powerhouse / gym123</p>
+    </div>
+  </section>
+
+  <!-- LOCKED -->
+  <section id="view-locked" class="hidden min-h-screen flex items-center justify-center p-6 text-center fade-slide">
+    <div>
+      <div class="text-7xl violet">🔒</div>
+      <h2 class="text-3xl font-bold mt-4">Subscription Expired</h2>
+      <p class="text-slate-400 mt-2">Please Contact Support to reactivate your gym account.</p>
+      <button class="btn btn-primary mt-6" data-goto="login">Back to Login</button>
+    </div>
+  </section>
+
+  <!-- SUPER ADMIN -->
+  <section id="view-super" class="hidden min-h-screen fade-slide">
+    <header class="flex items-center justify-between px-6 py-3 bg-slate-900 border-b border-slate-800">
+      <span class="text-lg font-semibold">GymSaaS · Platform Admin</span>
+      <div class="flex gap-2">
+        <button class="btn-icon btn-theme" title="Toggle theme">◐</button>
+        <button class="btn btn-ghost" data-logout>Logout</button>
+      </div>
+    </header>
+    <div class="flex">
+      <aside class="w-56 bg-slate-950 border-r border-slate-800 p-4 space-y-2 min-h-[calc(100vh-57px)]">
+        <button class="nav-item" data-tab="overview">Overview</button>
+        <button class="nav-item" data-tab="gyms">Gyms</button>
+        <button class="nav-item" data-tab="billing">Billing</button>
+        <button class="nav-item" data-tab="announce">Announcements</button>
+      </aside>
+      <main id="super-main" class="flex-1 p-6 space-y-6"></main>
+    </div>
+  </section>
+
+  <!-- GYM OWNER -->
+  <section id="view-gym" class="hidden min-h-screen fade-slide">
+    <header class="flex items-center justify-between px-6 py-3 bg-slate-900 border-b border-slate-800">
+      <span id="gym-title" class="text-lg font-semibold">Dashboard</span>
+      <div class="flex gap-2">
+        <button class="btn-icon btn-theme" title="Toggle theme">◐</button>
+        <button id="exit-support" class="btn btn-warning hidden">Exit Support View</button>
+        <button class="btn btn-ghost" data-logout>Logout</button>
+      </div>
+    </header>
+    <main class="p-6 space-y-6">
+      <div id="gym-banner"></div>
+      <div id="gym-badge"></div>
+      <div id="gym-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+      <nav class="flex gap-2 border-b border-slate-800 pb-2">
+        <button class="tab-btn" data-gtab="overview">Overview</button>
+        <button class="tab-btn" data-gtab="members">Members</button>
+        <button class="tab-btn" data-gtab="payments">Payments</button>
+        <button class="tab-btn" data-gtab="checkin">Check-In</button>
+      </nav>
+      <div id="gym-panel" class="fade-slide"></div>
+    </main>
+  </section>
+
+  <!-- MODAL -->
+  <div id="modal" class="fixed inset-0 bg-black/60 hidden items-center justify-center z-50">
+    <div id="modal-box" class="card p-6 w-[520px] max-w-[92vw] modal-anim"></div>
+  </div>
+
+  <!-- TOASTS -->
+  <div id="toasts" class="fixed top-4 right-4 space-y-2 z-[60]"></div>
+
+  <script src="./js/app.js"></script>
+</body>
+</html>
+```

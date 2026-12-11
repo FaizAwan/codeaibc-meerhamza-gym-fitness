@@ -1,0 +1,69 @@
+body { font-family: Inter, system-ui, sans-serif; }
+
+/* Light theme overrides (dark is the default) */
+html:not(.dark) body { background: #f1f5f9; color: #0f172a; }
+html:not(.dark) .card { background: #ffffff; border-color: #e2e8f0; }
+html:not(.dark) .field { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+html:not(.dark) .nav-item { color: #334155; }
+html:not(.dark) .nav-item:hover { background: #e2e8f0; }
+html:not(.dark) header { background: #ffffff !important; border-color: #e2e8f0 !important; color: #0f172a; }
+html:not(.dark) aside { background: #f8fafc !important; border-color: #e2e8f0 !important; }
+
+.card { background: #0f172a; border: 1px solid #1e293b; border-radius: 14px; }
+.field { width: 100%; padding: .6rem .8rem; border-radius: 10px; background: #020617; border: 1px solid #334155; outline: none; color: inherit; }
+.field:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.2); }
+
+.btn { padding: .55rem 1rem; border-radius: 10px; font-weight: 600; font-size: .9rem; transition: transform .15s ease, box-shadow .15s ease, background .15s ease; cursor: pointer; }
+.btn:hover { transform: translateY(-1px) scale(1.02); }
+.btn:active { transform: scale(.98); }
+.btn-primary { background: #10b981; color: #022c22; }
+.btn-primary:hover { background: #34d399; }
+.btn-ghost { color: #e2e8f0; border: 1px solid rgba(255,255,255,.2); }
+.btn-warning { background: #f59e0b; color: #1c1917; }
+.btn-outline-violet { border: 1px solid #8b5cf6; color: #a78bfa; }
+.btn-outline-blue { border: 1px solid #3b82f6; color: #60a5fa; }
+.btn-sm { padding: .35rem .7rem; font-size: .8rem; }
+.btn-good { background: #10b981; color: #022c22; }
+.btn-bad { background: #ef4444; color: #fff; }
+.btn-soft { border: 1px solid #334155; color: inherit; }
+.btn-icon { padding: .4rem .6rem; border-radius: 10px; border: 1px solid #334155; background: transparent; color: inherit; cursor: pointer; }
+
+.nav-item { display: block; width: 100%; text-align: left; padding: .55rem .8rem; border-radius: 10px; color: #cbd5e1; transition: background .2s ease, transform .2s ease; }
+.nav-item:hover { background: #1e293b; transform: translateX(3px); }
+.nav-item.active { background: rgba(16,185,129,.18); color: #6ee7b7; }
+
+.tab-btn { padding: .5rem .9rem; border-radius: 10px; color: #94a3b8; transition: all .2s ease; }
+.tab-btn:hover { color: #e2e8f0; }
+.tab-btn.active { background: rgba(139,92,246,.2); color: #c4b5fd; }
+
+.hover-lift { transition: transform .2s ease, box-shadow .2s ease; }
+.hover-lift:hover { transform: translateY(-3px) scale(1.01); box-shadow: 0 12px 30px rgba(0,0,0,.25); }
+
+.fade-slide { animation: fadeSlide .45s ease both; }
+@keyframes fadeSlide { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+
+.modal-anim { animation: modalIn .3s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(20px) scale(.97); } to { opacity: 1; transform: none; } }
+
+.toast { padding: .75rem 1rem; border-radius: 10px; color: #fff; min-width: 240px; box-shadow: 0 10px 25px rgba(0,0,0,.3); animation: toastIn .35s ease both; }
+.toast.out { animation: toastOut .3s ease both; }
+@keyframes toastIn { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: none; } }
+@keyframes toastOut { to { opacity: 0; transform: translateX(30px); } }
+
+.violet { color: #8b5cf6; }
+.emerald { color: #10b981; }
+.blue { color: #3b82f6; }
+.kpi-value { font-variant-numeric: tabular-nums; }
+
+table.grid-table { width: 100%; border-collapse: collapse; }
+table.grid-table th, table.grid-table td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #1e293b; font-size: .9rem; }
+table.grid-table th { color: #94a3b8; font-weight: 600; }
+table.grid-table tbody tr { transition: background .2s ease; }
+table.grid-table tbody tr:hover { background: rgba(148,163,184,.08); }
+
+.badge { display: inline-block; padding: .2rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 600; }
+.b-pos { background: rgba(16,185,129,.2); color: #6ee7b7; }
+.b-warn { background: rgba(245,158,11,.2); color: #fcd34d; }
+.b-neg { background: rgba(239,68,68,.2); color: #fca5a5; }
+.b-grey { background: rgba(148,163,184,.2); color: #cbd5e1; }
+```
