@@ -10,7 +10,7 @@ STATUS_COLORS = {
 
 
 def apply_theme():
-    """Dark is the default. Honors the saved preference."""
+    """Dark is the default. Honors the saved preference. Brand: AureFit."""
     ui.dark_mode().bind_value(app.storage.user, "dark")
     ui.colors(primary="#34D399", secondary="#A78BFA", accent="#38BDF8")
     ui.add_head_html('<link rel="stylesheet" href="/static/styles.css">')
@@ -63,11 +63,11 @@ def whatsapp_link(phone: str, text: str) -> str:
 
 
 def page_shell(title: str, nav_items, active: str, header_right=None):
-    """Sidebar + header shell used by both portals."""
+    """Sidebar + header shell used by both portals. Header shows the AureFit brand."""
     with ui.header().classes("items-center justify-between px-6 py-3 bg-slate-900 text-white shadow-md"):
         with ui.row().classes("items-center gap-3"):
-            ui.icon("fitness_center", size="26px").classes("text-emerald-400")
-            ui.label(title).classes("text-lg font-semibold tracking-wide")
+            ui.icon("bolt", size="26px").classes("text-emerald-400")
+            ui.label(f"AureFit · {title}" if title else "AureFit").classes("text-lg font-semibold tracking-wide")
         with ui.row().classes("items-center gap-2"):
             if header_right:
                 header_right()

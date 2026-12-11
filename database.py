@@ -1,4 +1,4 @@
-"""SQLite persistence layer for GymFlow.
+"""SQLite persistence layer for AureFit – Premium Gym Management.
 
 Multi-tenant: every gym-scoped table carries gym_id and every gym-scoped
 query takes gym_id as a required argument (tenant isolation).
@@ -9,7 +9,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "gymflow.db")
+DB_PATH = os.path.join(BASE_DIR, "aurefit.db")
 
 PLAN_DAYS = {"Monthly": 30, "Quarterly": 90, "Annual": 365}
 GYM_PLANS = ("Basic", "Pro", "Enterprise")
@@ -238,7 +238,7 @@ def seed():
     )
     cur.execute(
         "INSERT INTO announcements (title, message, kind, enabled) VALUES (?,?,?,1)",
-        ("Welcome to GymFlow", "Fee reminders are now available via WhatsApp. Happy training!", "General"),
+        ("Welcome to AureFit", "Fee reminders are now available via WhatsApp. Happy training!", "General"),
     )
     conn.commit()
     conn.close()
