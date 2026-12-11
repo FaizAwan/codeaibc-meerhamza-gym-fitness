@@ -1,14 +1,18 @@
-"""SQLite persistence layer for the Gym SaaS.
+"""SQLite persistence layer for GymFlow.
 
-Creates the schema on first run and seeds sample data
-(1 super admin + 3 gyms with members).
+Multi-tenant: every gym-scoped table carries gym_id and every gym-scoped
+query takes gym_id as a required argument (tenant isolation).
+Creates the schema and seeds sample data on first run.
 """
-import sqlite3
-import hashlib
 import os
+import sqlite3
 from datetime import date, datetime, timedelta
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gymsaas.db")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "gymflow.db")
+
+PLAN_DAYS = {"Monthly": 30, "Quarterly": 90, "Annual": 365}
+GYM_PLANS = ("Basic", "Pro", "Enterprise")
 
 
 def get_conn():
@@ -18,27 +22,28 @@ def get_conn():
     return conn
 
 
-def hash_password(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
-
-
 def today() -> date:
     return date.today()
 
 
+def _row(r):
+    return dict(r) if r else None
+
+
+def _rows(rs):
+    return [dict(r) for r in rs]
+
+
 def init_db():
-    """Create tables and seed sample data if the DB is empty."""
+    """Create tables and seed sample data if the database is empty."""
     conn = get_conn()
-    cur = conn.cursor()
-    cur.executescript(
+    conn.executescript(
         """
-        CREATE TABLE IF NOT EXISTS users (
+        CREATE TABLE IF NOT EXISTS super_admins (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('super_admin','gym_owner')),
-            gym_id INTEGER,
-            FOREIGN KEY (gym_id) REFERENCES gyms(id) ON DELETE CASCADE
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         CREATE TABLE IF NOT EXISTS gyms (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,6 +58,22 @@ def init_db():
             expiry_date TEXT NOT NULL,
             software_paid INTEGER NOT NULL DEFAULT 1,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS gym_users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gym_id INTEGER NOT NULL,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            FOREIGN KEY (gym_id) REFERENCES gyms(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_gym_users_gym ON gym_users(gym_id);
+        CREATE TABLE IF NOT EXISTS membership_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gym_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            duration_days INTEGER NOT NULL,
+            fee REAL NOT NULL DEFAULT 0,
+            FOREIGN KEY (gym_id) REFERENCES gyms(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS members (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -72,67 +93,85 @@ def init_db():
             member_id INTEGER NOT NULL,
             amount REAL NOT NULL,
             paid_on TEXT NOT NULL,
+            receipt_no TEXT UNIQUE NOT NULL,
             FOREIGN KEY (gym_id) REFERENCES gyms(id) ON DELETE CASCADE,
             FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_payments_gym ON payments(gym_id);
-        CREATE TABLE IF NOT EXISTS checkins (
+        CREATE TABLE IF NOT EXISTS attendance (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             gym_id INTEGER NOT NULL,
             member_id INTEGER NOT NULL,
+            day TEXT NOT NULL,
             checked_at TEXT NOT NULL,
+            UNIQUE (gym_id, member_id, day),
             FOREIGN KEY (gym_id) REFERENCES gyms(id) ON DELETE CASCADE,
             FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
         );
-        CREATE INDEX IF NOT EXISTS idx_checkins_gym ON checkins(gym_id);
+        CREATE INDEX IF NOT EXISTS idx_attendance_gym_day ON attendance(gym_id, day);
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gym_id INTEGER NOT NULL,
+            amount REAL NOT NULL,
+            paid_on TEXT NOT NULL,
+            FOREIGN KEY (gym_id) REFERENCES gyms(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_subscriptions_gym ON subscriptions(gym_id);
         CREATE TABLE IF NOT EXISTS announcements (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
             message TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'General',
             enabled INTEGER NOT NULL DEFAULT 1,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
         """
     )
     conn.commit()
-
-    count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    if count == 0:
-        _seed(conn)
+    count = conn.execute("SELECT COUNT(*) FROM super_admins").fetchone()[0]
     conn.close()
+    if count == 0:
+        seed()
 
 
-def _seed(conn):
+def seed():
+    """Insert the super admin, three demo gyms, members, plans and payments."""
+    from auth import hash_password  # local import avoids a circular import
+
+    conn = get_conn()
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO users (username, password_hash, role, gym_id) VALUES (?,?,?,NULL)",
-        ("admin", hash_password("admin123"), "super_admin"),
+        "INSERT INTO super_admins (username, password_hash) VALUES (?,?)",
+        ("admin", hash_password("admin123")),
     )
     t = today()
     gyms = [
-        # name, owner, city, phone, plan, fee, max, status, expiry_days, paid
-        ("Iron Temple Fitness", "Ahmed Raza", "Lahore", "923001112233", "Pro", 5000, 100, "Active", 120, 1),
-        ("Titan Gym & Spa", "Bilal Khan", "Karachi", "923214445566", "Enterprise", 12000, 300, "Active", 200, 1),
-        ("Power House Gym", "Usman Ali", "Islamabad", "923335557788", "Basic", 2500, 60, "Active", 4, 0),
+        ("FitZone Fitness", "Ali Raza", "Karachi", "923001112233", "Pro", 5000, 100, 120, 1, "fitzone"),
+        ("Elite Fitness Club", "Bilal Khan", "Lahore", "923214445566", "Enterprise", 12000, 300, 200, 1, "elite"),
+        ("PowerHouse Gym", "Usman Ali", "Hyderabad", "923335557788", "Basic", 2500, 60, 4, 0, "powerhouse"),
     ]
     gym_ids = []
-    for g in gyms:
-        expiry = (t + timedelta(days=g[8])).isoformat()
+    for name, owner, city, phone, plan, fee, maxm, exp_days, paid, uname in gyms:
+        expiry = (t + timedelta(days=exp_days)).isoformat()
         cur.execute(
             """INSERT INTO gyms (name, owner_name, city, phone, plan, software_fee,
                max_members, status, expiry_date, software_paid)
                VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], expiry, g[9]),
+            (name, owner, city, phone, plan, fee, maxm, "Active", expiry, paid),
         )
-        gym_ids.append(cur.lastrowid)
-
-    owner_usernames = ["iron", "titan", "powerhouse"]
-    for uname, gid in zip(owner_usernames, gym_ids):
+        gid = cur.lastrowid
+        gym_ids.append(gid)
         cur.execute(
-            "INSERT INTO users (username, password_hash, role, gym_id) VALUES (?,?,?,?)",
-            (uname, hash_password("gym123"), "gym_owner", gid),
+            "INSERT INTO gym_users (gym_id, username, password_hash) VALUES (?,?,?)",
+            (gid, uname, hash_password("gym123")),
         )
+        for pname, days, pfee in (("Monthly", 30, 3000), ("Quarterly", 90, 7500), ("Annual", 365, 30000)):
+            cur.execute(
+                "INSERT INTO membership_plans (gym_id, name, duration_days, fee) VALUES (?,?,?,?)",
+                (gid, pname, days, pfee),
+            )
 
-    members_seed = {
+    sample_members = {
         gym_ids[0]: [
             ("Hamza Sheikh", "923011234567", "Monthly", 3000, -5),
             ("Ayesha Noor", "923027654321", "Quarterly", 7500, 20),
@@ -161,8 +200,9 @@ def _seed(conn):
             ("Kiran Zafar", "923266667777", "Monthly", 2500, 18),
         ],
     }
-    for gid, mems in members_seed.items():
-        for name, phone, plan, fee, due_offset in mems:
+    receipt_seq = 1000
+    for gid, members in sample_members.items():
+        for name, phone, plan, fee, due_offset in members:
             join = (t - timedelta(days=60)).isoformat()
             due = (t + timedelta(days=due_offset)).isoformat()
             cur.execute(
@@ -170,88 +210,120 @@ def _seed(conn):
                    VALUES (?,?,?,?,?,?,?)""",
                 (gid, name, phone, plan, fee, join, due),
             )
+            mid = cur.lastrowid
+            receipt_seq += 1
+            cur.execute(
+                """INSERT INTO payments (gym_id, member_id, amount, paid_on, receipt_no)
+                   VALUES (?,?,?,?,?)""",
+                (gid, mid, fee, (t - timedelta(days=30)).isoformat(), f"RCT-{gid}-{receipt_seq}"),
+            )
+        for d in range(0, 6):
+            # Check in some members on recent days for attendance history
+            day = (t - timedelta(days=d)).isoformat()
+            for idx, row in enumerate(cur.execute("SELECT id FROM members WHERE gym_id=? ORDER BY id",
+                                                  (gid,)).fetchall()):
+                if (idx + d) % 2 == 0:
+                    cur.execute(
+                        "INSERT OR IGNORE INTO attendance (gym_id, member_id, day, checked_at) VALUES (?,?,?,?)",
+                        (gid, row["id"], day, f"{day}T0{7 + (idx % 3)}:00:00"),
+                    )
+
     cur.execute(
-        "INSERT INTO announcements (message, enabled) VALUES (?,1)",
-        ("Welcome to the new Gym SaaS platform! Fee reminders now sent via WhatsApp.",),
+        "INSERT INTO subscriptions (gym_id, amount, paid_on) VALUES (?,?,?)",
+        (gym_ids[0], 5000, (t - timedelta(days=5)).isoformat()),
     )
-    conn.commit()
-
-
-# ---------- Users & auth ----------
-
-def authenticate(username: str, password: str):
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT * FROM users WHERE username=? AND password_hash=?",
-        (username.strip(), hash_password(password)),
-    ).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
-
-def set_user_password(gym_id: int, new_password: str):
-    conn = get_conn()
-    conn.execute(
-        "UPDATE users SET password_hash=? WHERE gym_id=? AND role='gym_owner'",
-        (hash_password(new_password), gym_id),
+    cur.execute(
+        "INSERT INTO subscriptions (gym_id, amount, paid_on) VALUES (?,?,?)",
+        (gym_ids[1], 12000, (t - timedelta(days=5)).isoformat()),
+    )
+    cur.execute(
+        "INSERT INTO announcements (title, message, kind, enabled) VALUES (?,?,?,1)",
+        ("Welcome to GymFlow", "Fee reminders are now available via WhatsApp. Happy training!", "General"),
     )
     conn.commit()
     conn.close()
 
 
-def get_user_by_id(user_id: int):
+# ---------- Super admin ----------
+
+def get_super_admin_by_username(username: str):
     conn = get_conn()
-    row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    row = conn.execute("SELECT * FROM super_admins WHERE username=?", (username,)).fetchone()
     conn.close()
-    return dict(row) if row else None
+    return _row(row)
+
+
+# ---------- Gym owners (tenant users) ----------
+
+def get_gym_user_by_username(username: str):
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM gym_users WHERE username=?", (username,)).fetchone()
+    conn.close()
+    return _row(row)
 
 
 def get_gym_owner_user(gym_id: int):
     conn = get_conn()
-    row = conn.execute(
-        "SELECT * FROM users WHERE gym_id=? AND role='gym_owner'", (gym_id,)
-    ).fetchone()
+    row = conn.execute("SELECT * FROM gym_users WHERE gym_id=? ORDER BY id LIMIT 1", (gym_id,)).fetchone()
     conn.close()
-    return dict(row) if row else None
+    return _row(row)
+
+
+def set_gym_password(gym_id: int, password_hash: str):
+    conn = get_conn()
+    conn.execute("UPDATE gym_users SET password_hash=? WHERE gym_id=?", (password_hash, gym_id))
+    conn.commit()
+    conn.close()
 
 
 # ---------- Gyms ----------
 
-def list_gyms():
+def list_gyms(search: str = "", status: str = "All"):
     conn = get_conn()
-    rows = conn.execute("SELECT * FROM gyms ORDER BY id").fetchall()
+    rows = _rows(conn.execute("SELECT * FROM gyms ORDER BY id").fetchall())
     conn.close()
-    return [dict(r) for r in rows]
+    out = []
+    for g in rows:
+        state = gym_subscription_state(g)
+        if search and search.lower() not in (g["name"] + g["city"] + g["owner_name"]).lower():
+            continue
+        if status != "All" and state != status:
+            continue
+        g["state"] = state
+        out.append(g)
+    return out
 
 
 def get_gym(gym_id: int):
     conn = get_conn()
     row = conn.execute("SELECT * FROM gyms WHERE id=?", (gym_id,)).fetchone()
     conn.close()
-    return dict(row) if row else None
+    return _row(row)
 
 
-def create_gym(data: dict, username: str, password: str):
+def create_gym(data: dict, username: str, password_hash: str):
     conn = get_conn()
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO gyms (name, owner_name, city, phone, plan, software_fee,
-           max_members, status, expiry_date, software_paid)
-           VALUES (?,?,?,?,?,?,?,?,?,?)""",
-        (
-            data["name"], data["owner_name"], data["city"], data["phone"],
-            data["plan"], data["software_fee"], data["max_members"],
-            "Active", data["expiry_date"], 1,
-        ),
-    )
-    gid = cur.lastrowid
-    cur.execute(
-        "INSERT INTO users (username, password_hash, role, gym_id) VALUES (?,?,?,?)",
-        (username, hash_password(password), "gym_owner", gid),
-    )
-    conn.commit()
-    conn.close()
-    return gid
+    try:
+        conn.execute("BEGIN")
+        cur = conn.execute(
+            """INSERT INTO gyms (name, owner_name, city, phone, plan, software_fee,
+               max_members, status, expiry_date, software_paid)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (data["name"], data["owner_name"], data["city"], data["phone"], data["plan"],
+             data["software_fee"], data["max_members"], "Active", data["expiry_date"], 1),
+        )
+        gid = cur.lastrowid
+        conn.execute(
+            "INSERT INTO gym_users (gym_id, username, password_hash) VALUES (?,?,?)",
+            (gid, username, password_hash),
+        )
+        conn.commit()
+        return gid
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def update_gym(gym_id: int, data: dict):
@@ -259,11 +331,8 @@ def update_gym(gym_id: int, data: dict):
     conn.execute(
         """UPDATE gyms SET name=?, owner_name=?, city=?, phone=?, plan=?,
            software_fee=?, max_members=?, expiry_date=? WHERE id=?""",
-        (
-            data["name"], data["owner_name"], data["city"], data["phone"],
-            data["plan"], data["software_fee"], data["max_members"],
-            data["expiry_date"], gym_id,
-        ),
+        (data["name"], data["owner_name"], data["city"], data["phone"], data["plan"],
+         data["software_fee"], data["max_members"], data["expiry_date"], gym_id),
     )
     conn.commit()
     conn.close()
@@ -276,39 +345,40 @@ def set_gym_status(gym_id: int, status: str):
     conn.close()
 
 
-def extend_gym(gym_id: int, days: int = 30):
+def extend_gym(gym_id: int, days: int = 30) -> str:
     gym = get_gym(gym_id)
     base = max(date.fromisoformat(gym["expiry_date"]), today())
     new_expiry = (base + timedelta(days=days)).isoformat()
     conn = get_conn()
-    conn.execute(
-        "UPDATE gyms SET expiry_date=?, status='Active' WHERE id=?",
-        (new_expiry, gym_id),
-    )
+    conn.execute("UPDATE gyms SET expiry_date=?, status='Active' WHERE id=?", (new_expiry, gym_id))
     conn.commit()
     conn.close()
     return new_expiry
 
 
+def set_gym_member_limit(gym_id: int, limit: int):
+    conn = get_conn()
+    conn.execute("UPDATE gyms SET max_members=? WHERE id=?", (limit, gym_id))
+    conn.commit()
+    conn.close()
+
+
 def set_software_paid(gym_id: int, paid: bool):
     conn = get_conn()
-    conn.execute(
-        "UPDATE gyms SET software_paid=? WHERE id=?", (1 if paid else 0, gym_id)
-    )
+    conn.execute("UPDATE gyms SET software_paid=? WHERE id=?", (1 if paid else 0, gym_id))
     conn.commit()
     conn.close()
 
 
 def delete_gym(gym_id: int):
     conn = get_conn()
-    conn.execute("DELETE FROM users WHERE gym_id=?", (gym_id,))
-    conn.execute("DELETE FROM gyms WHERE id=?", (gym_id,))
+    conn.execute("DELETE FROM gyms WHERE id=?", (gym_id,))  # cascades to all tenant tables
     conn.commit()
     conn.close()
 
 
 def gym_subscription_state(gym: dict) -> str:
-    """Return 'Active', 'Expiring Soon', or 'Expired' based on status and date."""
+    """Return Active, Expiring Soon, Expired or Suspended."""
     if gym["status"] in ("Suspended", "Expired"):
         return gym["status"]
     exp = date.fromisoformat(gym["expiry_date"])
@@ -319,22 +389,41 @@ def gym_subscription_state(gym: dict) -> str:
     return "Active"
 
 
-# ---------- Members ----------
+# ---------- Membership plans ----------
 
-def list_members(gym_id: int, search: str = ""):
+def list_plans(gym_id: int):
     conn = get_conn()
-    if search:
-        rows = conn.execute(
-            """SELECT * FROM members WHERE gym_id=? AND (name LIKE ? OR phone LIKE ?)
-               ORDER BY name""",
-            (gym_id, f"%{search}%", f"%{search}%"),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM members WHERE gym_id=? ORDER BY name", (gym_id,)
-        ).fetchall()
+    rows = _rows(conn.execute(
+        "SELECT * FROM membership_plans WHERE gym_id=? ORDER BY duration_days", (gym_id,)
+    ).fetchall())
     conn.close()
-    return [dict(r) for r in rows]
+    return rows
+
+
+# ---------- Members (tenant scoped) ----------
+
+def list_members(gym_id: int, search: str = "", plan: str = "All", status: str = "All"):
+    conn = get_conn()
+    sql = "SELECT * FROM members WHERE gym_id=?"
+    params = [gym_id]
+    if search:
+        sql += " AND (name LIKE ? OR phone LIKE ?)"
+        params += [f"%{search}%", f"%{search}%"]
+    if plan != "All":
+        sql += " AND plan=?"
+        params.append(plan)
+    sql += " ORDER BY name"
+    rows = _rows(conn.execute(sql, params).fetchall())
+    conn.close()
+    out = []
+    for m in rows:
+        m["status"] = member_status(m)
+        if status == "Active" and m["status"] == "Overdue":
+            continue
+        if status == "Expired" and m["status"] != "Overdue":
+            continue
+        out.append(m)
+    return out
 
 
 def count_members(gym_id: int) -> int:
@@ -346,17 +435,17 @@ def count_members(gym_id: int) -> int:
 
 def get_member(member_id: int, gym_id: int):
     conn = get_conn()
-    row = conn.execute(
-        "SELECT * FROM members WHERE id=? AND gym_id=?", (member_id, gym_id)
-    ).fetchone()
+    row = conn.execute("SELECT * FROM members WHERE id=? AND gym_id=?", (member_id, gym_id)).fetchone()
     conn.close()
-    return dict(row) if row else None
+    m = _row(row)
+    if m:
+        m["status"] = member_status(m)
+    return m
 
 
-def add_member(gym_id: int, data: dict):
+def add_member(gym_id: int, data: dict) -> int:
     conn = get_conn()
-    cur = conn.cursor()
-    cur.execute(
+    cur = conn.execute(
         """INSERT INTO members (gym_id, name, phone, plan, fee, join_date, due_date)
            VALUES (?,?,?,?,?,?,?)""",
         (gym_id, data["name"], data["phone"], data["plan"], data["fee"],
@@ -396,37 +485,67 @@ def member_status(member: dict) -> str:
     return "Paid"
 
 
-# ---------- Payments ----------
+# ---------- Payments (tenant scoped) ----------
 
-def record_payment(gym_id: int, member_id: int, amount: float):
-    """Log a payment and extend member due date by 30 days."""
-    member = get_member(member_id, gym_id)
-    base = max(date.fromisoformat(member["due_date"]), today())
-    new_due = (base + timedelta(days=30)).isoformat()
+def next_receipt_no(gym_id: int) -> str:
     conn = get_conn()
-    conn.execute(
-        "INSERT INTO payments (gym_id, member_id, amount, paid_on) VALUES (?,?,?,?)",
-        (gym_id, member_id, amount, today().isoformat()),
-    )
-    conn.execute(
-        "UPDATE members SET due_date=? WHERE id=? AND gym_id=?",
-        (new_due, member_id, gym_id),
-    )
-    conn.commit()
+    n = conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0] + 1
     conn.close()
-    return new_due
+    return f"RCT-{gym_id}-{datetime.now().strftime('%Y%m%d')}-{n:05d}"
 
 
-def list_payments(gym_id: int, limit: int = 50):
+def record_payment(gym_id: int, member_id: int, amount: float, receipt_no: str):
+    """Insert a payment and advance due date by plan length, in one transaction."""
     conn = get_conn()
-    rows = conn.execute(
-        """SELECT p.*, m.name AS member_name FROM payments p
-           JOIN members m ON m.id = p.member_id
-           WHERE p.gym_id=? ORDER BY p.id DESC LIMIT ?""",
-        (gym_id, limit),
-    ).fetchall()
+    try:
+        conn.execute("BEGIN")
+        member = conn.execute(
+            "SELECT * FROM members WHERE id=? AND gym_id=?", (member_id, gym_id)
+        ).fetchone()
+        if not member:
+            raise ValueError("Member not found for this gym")
+        days = PLAN_DAYS.get(member["plan"], 30)
+        base = max(date.fromisoformat(member["due_date"]), today())
+        new_due = (base + timedelta(days=days)).isoformat()
+        conn.execute(
+            "INSERT INTO payments (gym_id, member_id, amount, paid_on, receipt_no) VALUES (?,?,?,?,?)",
+            (gym_id, member_id, amount, today().isoformat(), receipt_no),
+        )
+        conn.execute("UPDATE members SET due_date=? WHERE id=? AND gym_id=?",
+                     (new_due, member_id, gym_id))
+        conn.commit()
+        return new_due
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_payment_by_receipt(gym_id: int, receipt_no: str):
+    conn = get_conn()
+    row = conn.execute(
+        """SELECT p.*, m.name AS member_name, m.phone AS member_phone, m.plan AS member_plan,
+           m.due_date AS member_due FROM payments p JOIN members m ON m.id=p.member_id
+           WHERE p.gym_id=? AND p.receipt_no=?""",
+        (gym_id, receipt_no),
+    ).fetchone()
     conn.close()
-    return [dict(r) for r in rows]
+    return _row(row)
+
+
+def list_payments(gym_id: int, search_day: str = ""):
+    conn = get_conn()
+    sql = """SELECT p.*, m.name AS member_name FROM payments p
+             JOIN members m ON m.id = p.member_id WHERE p.gym_id=?"""
+    params = [gym_id]
+    if search_day:
+        sql += " AND p.paid_on=?"
+        params.append(search_day)
+    sql += " ORDER BY p.id DESC LIMIT 200"
+    rows = _rows(conn.execute(sql, params).fetchall())
+    conn.close()
+    return rows
 
 
 def monthly_collected(gym_id: int) -> float:
@@ -440,52 +559,110 @@ def monthly_collected(gym_id: int) -> float:
     return float(total)
 
 
-# ---------- Check-ins ----------
+def monthly_collection_series(gym_id: int, months: int = 6):
+    """Return (labels, totals) for the last N months of collected fees."""
+    labels, totals = [], []
+    t = today().replace(day=1)
+    conn = get_conn()
+    for i in range(months - 1, -1, -1):
+        y, m = t.year, t.month - i
+        while m <= 0:
+            m += 12
+            y -= 1
+        key = f"{y:04d}-{m:02d}"
+        total = conn.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM payments WHERE gym_id=? AND paid_on LIKE ?",
+            (gym_id, key + "%"),
+        ).fetchone()[0]
+        labels.append(key)
+        totals.append(float(total))
+    conn.close()
+    return labels, totals
 
-def check_in(gym_id: int, member_id: int):
+
+# ---------- Attendance (tenant scoped) ----------
+
+def check_in(gym_id: int, member_id: int) -> bool:
+    """Return True if checked in, False if already checked in today."""
+    now = datetime.now()
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO attendance (gym_id, member_id, day, checked_at) VALUES (?,?,?,?)",
+            (gym_id, member_id, now.date().isoformat(), now.isoformat(timespec="seconds")),
+        )
+        conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+    finally:
+        conn.close()
+
+
+def attendance_for_day(gym_id: int, day: str):
+    conn = get_conn()
+    rows = _rows(conn.execute(
+        """SELECT a.checked_at, a.day, m.name, m.phone FROM attendance a
+           JOIN members m ON m.id=a.member_id
+           WHERE a.gym_id=? AND a.day=? ORDER BY a.checked_at DESC""",
+        (gym_id, day),
+    ).fetchall())
+    conn.close()
+    return rows
+
+
+# ---------- SaaS subscriptions (platform billing) ----------
+
+def list_subscription_payments(gym_id: int):
+    conn = get_conn()
+    rows = _rows(conn.execute(
+        "SELECT * FROM subscriptions WHERE gym_id=? ORDER BY id DESC", (gym_id,)
+    ).fetchall())
+    conn.close()
+    return rows
+
+
+def record_subscription_payment(gym_id: int, amount: float):
     conn = get_conn()
     conn.execute(
-        "INSERT INTO checkins (gym_id, member_id, checked_at) VALUES (?,?,?)",
-        (gym_id, member_id, datetime.now().isoformat(timespec="seconds")),
+        "INSERT INTO subscriptions (gym_id, amount, paid_on) VALUES (?,?,?)",
+        (gym_id, amount, today().isoformat()),
     )
+    conn.execute("UPDATE gyms SET software_paid=1 WHERE id=?", (gym_id,))
     conn.commit()
     conn.close()
 
 
-def todays_checkins(gym_id: int):
-    conn = get_conn()
-    rows = conn.execute(
-        """SELECT c.checked_at, m.name FROM checkins c
-           JOIN members m ON m.id = c.member_id
-           WHERE c.gym_id=? AND c.checked_at LIKE ? ORDER BY c.id DESC""",
-        (gym_id, today().isoformat() + "%"),
-    ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
-
 # ---------- Announcements ----------
-
-def get_active_announcement():
-    conn = get_conn()
-    row = conn.execute(
-        "SELECT * FROM announcements WHERE enabled=1 ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
 
 def list_announcements():
     conn = get_conn()
-    rows = conn.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall()
+    rows = _rows(conn.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall())
     conn.close()
-    return [dict(r) for r in rows]
+    return rows
 
 
-def save_announcement(message: str):
+def get_active_announcements():
     conn = get_conn()
-    conn.execute("UPDATE announcements SET enabled=0")
-    conn.execute("INSERT INTO announcements (message, enabled) VALUES (?,1)", (message,))
+    rows = _rows(conn.execute(
+        "SELECT * FROM announcements WHERE enabled=1 ORDER BY id DESC"
+    ).fetchall())
+    conn.close()
+    return rows
+
+
+def save_announcement(ann_id, title: str, message: str, kind: str):
+    conn = get_conn()
+    if ann_id:
+        conn.execute(
+            "UPDATE announcements SET title=?, message=?, kind=? WHERE id=?",
+            (title, message, kind, ann_id),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO announcements (title, message, kind, enabled) VALUES (?,?,?,1)",
+            (title, message, kind),
+        )
     conn.commit()
     conn.close()
 
@@ -497,6 +674,13 @@ def set_announcement_enabled(ann_id: int, enabled: bool):
     conn.close()
 
 
+def delete_announcement(ann_id: int):
+    conn = get_conn()
+    conn.execute("DELETE FROM announcements WHERE id=?", (ann_id,))
+    conn.commit()
+    conn.close()
+
+
 # ---------- Platform stats ----------
 
 def platform_stats():
@@ -504,13 +688,29 @@ def platform_stats():
     conn = get_conn()
     members = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
     conn.close()
-    active = [g for g in gyms if gym_subscription_state(g) in ("Active", "Expiring Soon")]
-    suspended = [g for g in gyms if gym_subscription_state(g) in ("Suspended", "Expired")]
+    active = [g for g in gyms if g["state"] in ("Active", "Expiring Soon")]
+    inactive = [g for g in gyms if g["state"] in ("Suspended", "Expired")]
     revenue = sum(g["software_fee"] for g in active if g["software_paid"])
     return {
         "total_gyms": len(gyms),
         "active_gyms": len(active),
-        "inactive_gyms": len(suspended),
+        "inactive_gyms": len(inactive),
         "revenue": revenue,
         "members": members,
     }
+
+
+def gym_growth_series(months: int = 6):
+    """Cumulative count of gyms by registration month (uses created_at)."""
+    gyms = list_gyms()
+    labels, counts = [], []
+    t = today().replace(day=1)
+    for i in range(months - 1, -1, -1):
+        y, m = t.year, t.month - i
+        while m <= 0:
+            m += 12
+            y -= 1
+        key = f"{y:04d}-{m:02d}"
+        labels.append(key)
+        counts.append(sum(1 for g in gyms if (g.get("created_at") or "")[:7] <= key))
+    return labels, counts
