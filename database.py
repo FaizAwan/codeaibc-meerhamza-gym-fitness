@@ -276,6 +276,13 @@ def set_gym_password(gym_id: int, password_hash: str):
     conn.close()
 
 
+def set_user_password(gym_id: int, plain_password: str):
+    """Hash and store a new password for the gym owner. Used by super_admin reset."""
+    from auth import hash_password  # local import avoids a circular import
+
+    set_gym_password(gym_id, hash_password(plain_password))
+
+
 # ---------- Gyms ----------
 
 def list_gyms(search: str = "", status: str = "All"):
@@ -494,8 +501,13 @@ def next_receipt_no(gym_id: int) -> str:
     return f"RCT-{gym_id}-{datetime.now().strftime('%Y%m%d')}-{n:05d}"
 
 
-def record_payment(gym_id: int, member_id: int, amount: float, receipt_no: str):
-    """Insert a payment and advance due date by plan length, in one transaction."""
+def record_payment(gym_id: int, member_id: int, amount: float, receipt_no: str = None):
+    """Insert a payment and advance due date by plan length, in one transaction.
+
+    Returns the new due date. If receipt_no is omitted a unique one is generated.
+    """
+    if not receipt_no:
+        receipt_no = next_receipt_no(gym_id)
     conn = get_conn()
     try:
         conn.execute("BEGIN")
@@ -611,6 +623,11 @@ def attendance_for_day(gym_id: int, day: str):
     return rows
 
 
+def todays_checkins(gym_id: int):
+    """Today's check-in log for one gym. Used by the dashboard KPIs and check-in log."""
+    return attendance_for_day(gym_id, today().isoformat())
+
+
 # ---------- SaaS subscriptions (platform billing) ----------
 
 def list_subscription_payments(gym_id: int):
@@ -651,18 +668,39 @@ def get_active_announcements():
     return rows
 
 
-def save_announcement(ann_id, title: str, message: str, kind: str):
+def get_active_announcement():
+    """Newest enabled announcement, or None. Used by the gym dashboard banner."""
+    rows = get_active_announcements()
+    return rows[0] if rows else None
+
+
+def save_announcement(*args):
+    """Publish or update an announcement.
+
+    Accepts either:
+      save_announcement(message)                       -> new live banner, others disabled
+      save_announcement(ann_id, title, message, kind)  -> update or insert (legacy form)
+    """
     conn = get_conn()
-    if ann_id:
-        conn.execute(
-            "UPDATE announcements SET title=?, message=?, kind=? WHERE id=?",
-            (title, message, kind, ann_id),
-        )
-    else:
+    if len(args) == 1:
+        message = args[0].strip()
+        conn.execute("UPDATE announcements SET enabled=0")
         conn.execute(
             "INSERT INTO announcements (title, message, kind, enabled) VALUES (?,?,?,1)",
-            (title, message, kind),
+            ("Announcement", message, "General"),
         )
+    else:
+        ann_id, title, message, kind = args
+        if ann_id:
+            conn.execute(
+                "UPDATE announcements SET title=?, message=?, kind=? WHERE id=?",
+                (title, message, kind, ann_id),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO announcements (title, message, kind, enabled) VALUES (?,?,?,1)",
+                (title, message, kind),
+            )
     conn.commit()
     conn.close()
 
